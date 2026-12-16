@@ -6,6 +6,10 @@
 # アクセスがないとプロジェクトごと一時停止し、全アプリの同期が止まる
 # （2026-09-15 に実際に止まった）。毎日1回アクセスして止まらないようにする。
 #
+# 活動に数えられるのは「成功した利用者のクエリ」。権限で断られる読み取り（42501）だけでは
+# 数えられず、2026-12-15 に再び止まった。そのため supabase-keepalive.sql の
+# keepalive_ping 関数を呼び、専用の1行テーブルを更新する成功クエリを毎日1回起こす。
+#
 # あわせて、止まっていたら（アドレスが引けなければ）失敗させて
 # GitHub から通知メールが届くようにしてある。
 #
@@ -39,8 +43,10 @@ jobs:
           fail=0
 
           # 認証サーバー。curl の終了コード 6 は「アドレスが引けない」＝一時停止の典型
-          code=$(curl -s -o /dev/null -w '%{http_code}' -m 20 "$SB_URL/auth/v1/health" -H "apikey: $SB_KEY")
-          rc=$?
+          # Actions の bash は -e 付きで動くので、|| で終了コードを受け取らないと
+          # ここでステップごと止まり、下の「Resume してください」が出ない（2026-12-15 に確認）
+          rc=0
+          code=$(curl -s -o /dev/null -w '%{http_code}' -m 20 "$SB_URL/auth/v1/health" -H "apikey: $SB_KEY") || rc=$?
           if [ "$rc" = "6" ]; then
             echo "::error::同期サーバーのアドレスが引けません。プロジェクトが一時停止しています。Supabase のダッシュボードで Resume してください"
             exit 1
@@ -60,6 +66,19 @@ jobs:
               fail=1
             fi
           done
+
+          # 活動に数えられる成功クエリ。keepalive_ping が専用の1行テーブルを更新して時刻を返す
+          rc=0
+          resp=$(curl -s -m 20 -w '\n%{http_code}' -X POST "$SB_URL/rest/v1/rpc/keepalive_ping" \
+            -H "apikey: $SB_KEY" -H "Content-Type: application/json" -d '{}') || rc=$?
+          code=$(printf '%s' "$resp" | tail -n 1)
+          body=$(printf '%s' "$resp" | sed '$d')
+          if [ "$rc" = "0" ] && [ "$code" = "200" ]; then
+            echo "keepalive_ping: OK ($body)"
+          else
+            echo "::error::keepalive_ping: HTTP $code (curl=$rc) ${body:0:200}（関数が無いときは supabase-keepalive.sql を SQL Editor で実行する）"
+            fail=1
+          fi
 
           exit $fail
 
