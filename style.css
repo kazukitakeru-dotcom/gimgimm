@@ -50,7 +50,9 @@ body {
 
 /* ── Header ── */
 .app-header {
-  padding: 20px 20px 12px;
+  /* ホーム画面から開くとステータスバーが透過（black-translucent）なので、その高さぶん下げる。
+     ノッチの無い端末やブラウザでは 0 になり、見た目は変わらない */
+  padding: calc(20px + env(safe-area-inset-top, 0px)) 20px 12px;
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
@@ -82,7 +84,7 @@ body {
   background: var(--bg2);
   border-bottom: 1px solid var(--border);
   position: sticky;
-  top: 73px;
+  top: calc(73px + env(safe-area-inset-top, 0px));
   z-index: 40;
 }
 

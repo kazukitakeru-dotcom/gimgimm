@@ -1599,13 +1599,7 @@ function bindEvents() {
 
   // ── Stats / Transfer
   document.getElementById('btn-export')?.addEventListener('click', () => {
-    const data = { app: 'ironlog', version: 3, exportedAt: new Date().toISOString(),
-                   exercises, logs, cardioLogs };
-    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-    const url  = URL.createObjectURL(blob);
-    const a    = document.createElement('a');
-    a.href = url; a.download = `ironlog_backup_${todayISO()}.json`;
-    a.click(); URL.revokeObjectURL(url);
+    exportBackup();
     showToast('⬆️ データをエクスポートしました');
   });
 
@@ -1617,7 +1611,15 @@ function bindEvents() {
         const data = JSON.parse(evt.target.result);
         // v1/v2（totalWeight を持つ旧バックアップ）も読める
         if (Array.isArray(data.exercises) && Array.isArray(data.logs)) {
-          if (!confirm('現在のデータをすべて上書きしますか？')) return;
+          const at = data.exportedAt ? new Date(data.exportedAt).toLocaleString('ja-JP') : '不明';
+          const cur  = { exercises, logs, cardioLogs };
+          const next = { exercises: data.exercises, logs: migrateLogs(data.logs), cardioLogs: migrateCardio(data.cardioLogs || []) };
+          if (!confirm(
+            `バックアップ（${at} 作成）で、この端末のデータをすべて置き換えます。\n\n` +
+            `いま：${dataSummary(cur)}\n` +
+            `読み込み後：${dataSummary(next)}\n\n` +
+            (isSyncing() ? '⚠️ 同期中なので、バックアップに無い記録は同期している全端末からも消えます。\n\n' : '') +
+            'よろしいですか？')) return;
           exercises  = data.exercises.map(ex => ({ targetSets:3, presetWeights:[ex.weight], ...ex }));
           logs       = sortByDate(migrateLogs(data.logs));
           cardioLogs = sortByDate(migrateCardio(data.cardioLogs || []));
@@ -1630,7 +1632,14 @@ function bindEvents() {
   });
 
   document.getElementById('btn-delete-all')?.addEventListener('click', () => {
-    if (!confirm('全データを削除しますか？この操作は取り消せません。')) return;
+    if (!confirm(
+      '全データを削除しますか？この操作は取り消せません。\n\n' +
+      `消えるもの：${dataSummary({ exercises, logs, cardioLogs })}\n\n` +
+      (isSyncing() ? '⚠️ 同期中なので、同期している全端末とクラウドからも消えます。\n\n' : '') +
+      'よろしいですか？')) return;
+    if (confirm('消す前に、いまのデータをバックアップ（JSON）として保存しますか？\n［OK］保存してから削除　［キャンセル］保存せずに進む')) {
+      exportBackup();
+    }
     if (!confirm('本当に削除しますか？ログ・種目・すべてのデータが消えます。')) return;
     exercises = []; logs = []; cardioLogs = []; session = {}; sessionMeta = {};
     saveExercises(); saveLogs(); saveCardioLogs(); saveSession(); saveSessionMeta();
@@ -1973,6 +1982,30 @@ function renderExList() {
     }
   }
   fitNames(list);
+}
+
+// ── バックアップ・確認用の小道具 ──────────────────────────────────
+function exportBackup() {
+  const data = { app: 'ironlog', version: 3, exportedAt: new Date().toISOString(),
+                 exercises, logs, cardioLogs };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url  = URL.createObjectURL(blob);
+  const a    = document.createElement('a');
+  a.href = url; a.download = `ironlog_backup_${todayISO()}.json`;
+  a.click();
+  // すぐ無効にすると iPhone で保存に失敗することがあるので、少し待ってから
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+function isSyncing() {
+  return typeof sbIsLoggedIn === 'function' && sbIsLoggedIn();
+}
+
+// 「種目○件／筋トレ○件・有酸素○件（いつ〜いつ）」
+function dataSummary({ exercises: ex = [], logs: lg = [], cardioLogs: cd = [] }) {
+  const dates = [...lg, ...cd].map(x => x && x.date).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d || '')).sort();
+  const range = dates.length ? `${jpDate(dates[0])}〜${jpDate(dates[dates.length - 1])}` : '記録なし';
+  return `種目${ex.length}件／筋トレ${lg.length}件・有酸素${cd.length}件（${range}）`;
 }
 
 // ── Save log ─────────────────────────────────────────────────────
