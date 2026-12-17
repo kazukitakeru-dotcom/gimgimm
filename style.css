@@ -103,6 +103,17 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* 「トレーニング」が2行に割れないように（幅の狭い iPhone でも1行） */
+.tab-btn { min-width: 0; }
+.tab-label { white-space: nowrap; letter-spacing: -0.04em; }
+/* 幅の狭い iPhone では「アイコン＋文字」が1行に入らず、トレーニングだけアイコンが上に回っていたので、
+   どのタブもアイコンを上・文字を下にそろえる */
+@media (max-width: 400px) {
+  .tab-btn { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 2px; }
+  .tab-label { font-size: 11px; }
+}
+@media (max-width: 340px) { .tab-label { letter-spacing: -0.07em; } }
+
 .tab-btn.active {
   color: var(--accent);
   border-bottom-color: var(--accent);

@@ -210,6 +210,9 @@ let hiitState = {
   countdownLeft: 3
 };
 let hiitSettings    = DB.get('hiitSettings',    { countdownMode: false });
+// レスト中は画面を消さない（端末ごと・同期しない）。下の syncWakeLock() を参照
+let keepAwakeOnRest = DB.get('keepAwakeOnRest_v1', false) === true;
+let _wakeLock = null, _wakeLockPending = false;
 let audioSettings   = DB.get('audioSettings',   { work: 'beep', rest: 'beep', finish: 'beep' });
 let audioUploadNames= DB.get('audioUploadNames',{ work: '', rest: '', finish: '' });
 let showAudioSettings = false;
@@ -1290,6 +1293,18 @@ function renderSettingsCard() {
           </button>
         </div>
       </div>
+      <div class="setting-block">
+        <div class="hiit-setting-row">
+          <span class="hiit-setting-label">レスト中は画面を消さない</span>
+          <button class="hiit-toggle-btn${keepAwakeOnRest ? ' active' : ''}" id="btn-keep-awake-toggle">
+            ${keepAwakeOnRest ? 'ON' : 'OFF'}
+          </button>
+        </div>
+        <div class="setting-help">
+          レストタイマーが動いているあいだ、iPhone の画面が自動で暗くならないようにします（この端末だけの設定）。
+          ${'wakeLock' in navigator ? '' : '<br>この端末・ブラウザでは使えません（iOS 16.4 以降のホーム画面アプリで使えます）。'}
+        </div>
+      </div>
       <div class="app-version" id="app-version">この端末のアプリの版：確認中…</div>
     </div>`;
 }
@@ -1580,6 +1595,11 @@ function bindEvents() {
     clearInterval(hiitState.timerId); clearInterval(hiitCountdownTimer); hiitCountdownTimer = null;
     hiitState.status = 'idle'; hiitState.phase = 'work';
     hiitState.timeLeft = 20; hiitState.currentSet = 1; render();
+  });
+  document.getElementById('btn-keep-awake-toggle')?.addEventListener('click', () => {
+    keepAwakeOnRest = !keepAwakeOnRest;
+    DB.set('keepAwakeOnRest_v1', keepAwakeOnRest);
+    syncWakeLock(); render();
   });
   document.getElementById('btn-hiit-countdown-toggle')?.addEventListener('click', () => {
     hiitSettings.countdownMode = !hiitSettings.countdownMode;
@@ -2468,7 +2488,7 @@ if ('serviceWorker' in navigator) {
     if (!hadController || reloading) return;
     reloading = true;
     const tryReload = () => {
-      if (document.querySelector('.modal-overlay')) { setTimeout(tryReload, 1500); return; }
+      if (document.querySelector('.modal-overlay') || hasUnsavedInput()) { setTimeout(tryReload, 1500); return; }
       location.reload();
     };
     tryReload();
@@ -2481,6 +2501,46 @@ if ('serviceWorker' in navigator) {
     }).catch(() => {});
   });
 }
+
+// ================================================================
+//  読み直してはいけない状態か（新しい版への切り替え待ちで使う）
+//  有酸素の入力欄は保存するまでメモリにしか無いので、読み直すと消える。
+// ================================================================
+function hasUnsavedInput() {
+  const a = document.activeElement;
+  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
+  const val = id => (document.getElementById(id)?.value || '').trim();
+  const ids = ['cardio-distance', 'cardio-time', 'cardio-speed', 'cardio-sprint-count', 'cardio-notes'];
+  if (ids.some(id => val(id) !== '')) return true;
+  const c = cardioSession;
+  if ([c.distance, c.time, c.speed, c.sprintCount, c.notes].some(v => String(v || '').trim() !== '')) return true;
+  if (hiitState.status === 'running' || hiitState.status === 'countdown' || hiitState.status === 'paused') return true;
+  return false;
+}
+
+// ================================================================
+//  レスト中は画面を消さない（Wake Lock）。端末ごとの設定で、同期はしない
+// ================================================================
+function anyRestRunning() {
+  return Object.values(session || {}).some(s => s && s.timer && s.timer.running);
+}
+async function syncWakeLock() {
+  if (!('wakeLock' in navigator)) return;
+  const want = keepAwakeOnRest && document.visibilityState === 'visible' && anyRestRunning();
+  if (want && !_wakeLock && !_wakeLockPending) {
+    _wakeLockPending = true;
+    try {
+      _wakeLock = await navigator.wakeLock.request('screen');
+      _wakeLock.addEventListener('release', () => { _wakeLock = null; });
+    } catch (_) { _wakeLock = null; }
+    _wakeLockPending = false;
+  } else if (!want && _wakeLock) {
+    const l = _wakeLock; _wakeLock = null;
+    l.release().catch(() => {});
+  }
+}
+setInterval(syncWakeLock, 2000);
+document.addEventListener('visibilitychange', syncWakeLock);
 
 // ================================================================
 //  外部モジュール用の窓口（obsidian.js / sync.js から使う）
