@@ -62,9 +62,18 @@ const DB = {
     } catch { return fallback; }
   },
   set(key, value) {
-    try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+    try { localStorage.setItem(key, JSON.stringify(value)); return true; }
+    catch (e) { saveFailed(); return false; }
   }
 };
+
+// 端末に保存できなかったら知らせる（以前は黙って捨てていたので、容量不足で記録が残らなくても気づけなかった）
+let saveFailedAt = 0;
+function saveFailed() {
+  if (Date.now() - saveFailedAt < 60000) return;   // 続けて出さない
+  saveFailedAt = Date.now();
+  setTimeout(() => alert('端末に保存できませんでした。\n\nこのまま閉じると、いまの記録が消えることがあります。設定の「エクスポート」で控えを取り、端末の空き容量を確認してください。'), 50);
+}
 
 // ── State ────────────────────────────────────────────────────────
 let exercises = DB.get('exercises', [
@@ -368,8 +377,8 @@ function migrateCardio(list) {
 }
 
 function saveExercises()  { stampExercises(); DB.set('exercises', exercises); notifySaved('exercises'); }
-function saveLogs()       { logs = sortByDate(logs); DB.set('logs', logs); notifySaved('logs'); }
-function saveCardioLogs() { cardioLogs = sortByDate(cardioLogs); DB.set('cardioLogs', cardioLogs); notifySaved('cardio'); }
+function saveLogs()       { logs = sortByDate(logs); const ok = DB.set('logs', logs); if (ok) notifySaved('logs'); return ok; }
+function saveCardioLogs() { cardioLogs = sortByDate(cardioLogs); const ok = DB.set('cardioLogs', cardioLogs); if (ok) notifySaved('cardio'); return ok; }
 function saveSessionMeta(){ DB.set('sessionMeta_v1', sessionMeta); }
 
 // sync.js が読み込まれていれば、保存のたびに同期を予約してもらう
@@ -2042,8 +2051,10 @@ function saveLog() {
   const lastSet = entries.flatMap(e => e.setList || []).map(x => x.time).filter(Boolean).sort().pop();
   const time    = (date === todayISO()) ? nowHHMM() : (lastSet || nowHHMM());
 
-  logs.unshift({ id: newId(), date, time, entries, total: dayTotal });
-  saveLogs();
+  const logId = newId();
+  logs.unshift({ id: logId, date, time, entries, total: dayTotal });
+  // 保存できなかったら、入力中のセットを消さずに残す（空きを作ってからもう一度保存できる）
+  if (!saveLogs()) { logs.splice(logs.findIndex(l => l.id === logId), 1); render(); return; }
 
   const nth = logs.filter(l => l.date === date).length;
 
@@ -2137,7 +2148,7 @@ function saveCardio() {
     cardioLogs.unshift({ ...stamp, mode: cardioMode, type: cardioSession.type, distance, minutes, speed, notes });
   }
 
-  saveCardioLogs();
+  if (!saveCardioLogs()) { cardioLogs.splice(cardioLogs.findIndex(l => l.id === stamp.id), 1); return; }   // 入力は残す
   cardioSession = { type: cardioSession.type, distance:'', time:'', speed:'', sprintDist:100, sprintCount:'', notes:'' };
   showToast('✅ 有酸素を記録しました'); render();
 }
